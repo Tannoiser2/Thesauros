@@ -17,11 +17,10 @@ var hot := {}                    # id -> {pos: Vector2 (tabellone), r: raggio, l
 var hot_sel := ""
 var viewer := -1                 # chi guarda (per le tessere coperte che conosce)
 var flash := {}                  # evidenziazioni temporanee: id -> tempo
-var _touches := {}
+var tocco := ToccoMappa.new()
 var _drag_from := Vector2.ZERO
 var _dragging := false
 var _press_pos := Vector2.ZERO
-var _pinch := {}
 var _fitted := false
 var flat_only := false           # disegno piatto per la trama della vista 3D: niente gommoni né meeple
 
@@ -101,45 +100,23 @@ func rotate_by(a: float) -> void:
 func _gui_input(ev: InputEvent) -> void:
 	if ev is InputEventScreenDrag or ev is InputEventMagnifyGesture or ev is InputEventPanGesture or (ev is InputEventMouseButton and ev.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]) or (ev is InputEventMouseMotion and ev.button_mask != 0):
 		_fitted = true
-	if ev is InputEventScreenTouch:
-		if ev.pressed:
-			_touches[ev.index] = ev.position
-			if _touches.size() == 1:
-				_press_pos = ev.position
-				_dragging = false
-			_pinch = {}
-		else:
-			var was_tap: bool = _touches.size() == 1 and not _dragging and ev.position.distance_to(_press_pos) < 14.0
-			_touches.erase(ev.index)
-			_pinch = {}
-			if was_tap:
-				_click(ev.position)
+	# il mouse simulato dal dito si ignora: il tocco è già gestito qui sotto (niente doppio clic)
+	if ToccoMappa.mouse_finto(ev):
 		accept_event()
 		return
-	if ev is InputEventScreenDrag:
-		_touches[ev.index] = ev.position
-		if _touches.size() == 1:
-			if ev.position.distance_to(_press_pos) > 10.0:
-				_dragging = true
-			if _dragging:
-				pan += ev.relative
-				queue_redraw()
-		elif _touches.size() >= 2:
-			_dragging = true
-			var keys := _touches.keys()
-			var a: Vector2 = _touches[keys[0]]
-			var b: Vector2 = _touches[keys[1]]
-			var mid := (a + b) * 0.5
-			var d := a.distance_to(b)
-			var ang := (b - a).angle()
-			if not _pinch.is_empty():
-				var f: float = d / maxf(1.0, _pinch["d"])
-				var bp := screen_to_board(_pinch["mid"])
-				zoom = clampf(zoom * f, 0.08, 2.5)
-				rot = wrapf(rot + (ang - _pinch["ang"]), -PI, PI)
-				pan += mid - board_to_screen(bp)
-				queue_redraw()
-			_pinch = {"d": d, "ang": ang, "mid": mid}
+	# tocco: un dito sposta, due dita pizzicano e ruotano nello stesso verso delle dita; il punto del
+	# tabellone sotto le dita resta sotto le dita. Dopo un gesto a due dita il dito rimasto non sposta
+	# il tabellone finché non si alzano tutte le dita.
+	var g := tocco.evento(ev)
+	if not g.is_empty():
+		if g["clic"]:
+			_click(g["centro"])
+		if ev is InputEventScreenDrag:
+			var bp := screen_to_board(g["centro"] - g["sposta"])
+			zoom = clampf(zoom * g["zoom"], 0.08, 2.5)
+			rot = wrapf(rot + g["ruota"], -PI, PI)
+			pan += g["centro"] - board_to_screen(bp)
+			queue_redraw()
 		accept_event()
 		return
 	if ev is InputEventMagnifyGesture:
@@ -162,11 +139,11 @@ func _gui_input(ev: InputEvent) -> void:
 				_press_pos = ev.position
 				_dragging = false
 			else:
-				if not _dragging and ev.button_index == MOUSE_BUTTON_LEFT and ev.position.distance_to(_press_pos) < 8.0 and _touches.is_empty():
+				if not _dragging and ev.button_index == MOUSE_BUTTON_LEFT and ev.position.distance_to(_press_pos) < 8.0 and not tocco.attivo():
 					_click(ev.position)
 				_dragging = false
 		accept_event()
-	elif ev is InputEventMouseMotion and ev.button_mask != 0 and _touches.is_empty():
+	elif ev is InputEventMouseMotion and ev.button_mask != 0 and not tocco.attivo():
 		if ev.position.distance_to(_press_pos) > 8.0:
 			_dragging = true
 		if _dragging:

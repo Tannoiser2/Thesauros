@@ -22,8 +22,7 @@ var pitch := 1.05
 var dist := 7.0
 var target := Vector3.ZERO
 var meshes := {}
-var _touches := {}
-var _pinch := {}
+var tocco := ToccoMappa.new()
 var _press := Vector2.ZERO
 var _moved := false
 
@@ -218,38 +217,22 @@ func _zcol(name: String) -> Color:
 # ================================================================ input
 
 func _gui_input(ev: InputEvent) -> void:
-	if ev is InputEventScreenTouch:
-		if ev.pressed:
-			_touches[ev.index] = ev.position
-			_press = ev.position
-			_moved = false
-		else:
-			var tap: bool = _touches.size() == 1 and not _moved
-			_touches.erase(ev.index)
-			_pinch = {}
-			if tap:
-				_click(ev.position)
+	# il mouse simulato dal dito si ignora: il tocco è già gestito qui sotto (niente doppio clic)
+	if ToccoMappa.mouse_finto(ev):
 		accept_event()
 		return
-	if ev is InputEventScreenDrag:
-		_touches[ev.index] = ev.position
-		if ev.position.distance_to(_press) > 10:
-			_moved = true
-		if _touches.size() == 1:
-			_pan(ev.relative)
-		elif _touches.size() >= 2:
-			var ks := _touches.keys()
-			var a: Vector2 = _touches[ks[0]]
-			var b: Vector2 = _touches[ks[1]]
-			var d := a.distance_to(b)
-			var ang := (b - a).angle()
-			var mid := (a + b) * 0.5
-			if not _pinch.is_empty():
-				dist = clampf(dist * _pinch["d"] / maxf(1.0, d), 0.6, 9.0)
-				yaw -= ang - _pinch["ang"]
-				pitch = clampf(pitch + (mid.y - _pinch["mid"].y) * 0.004, 0.25, 1.5)
-				_cam()
-			_pinch = {"d": d, "ang": ang, "mid": mid}
+	# tocco: un dito sposta, due dita pizzicano, ruotano nello stesso verso delle dita e, salendo o
+	# scendendo insieme, inclinano la vista. Dopo un gesto a due dita il dito rimasto non sposta il
+	# tabellone finché non si alzano tutte le dita.
+	var g := tocco.evento(ev)
+	if not g.is_empty():
+		if g["clic"]:
+			_click(g["centro"])
+		if ev is InputEventScreenDrag:
+			dist = clampf(dist / g["zoom"], 0.6, 9.0)
+			yaw += g["ruota"]                                         # il tabellone gira come le dita
+			pitch = clampf(pitch + g["inclina"] * 0.004, 0.25, 1.5)   # dita che salgono: vista più radente
+			_pan(g["sposta"])
 		accept_event()
 		return
 	if ev is InputEventMagnifyGesture:
@@ -271,10 +254,10 @@ func _gui_input(ev: InputEvent) -> void:
 		elif ev.pressed:
 			_press = ev.position
 			_moved = false
-		elif ev.button_index == MOUSE_BUTTON_LEFT and not _moved and _touches.is_empty():
+		elif ev.button_index == MOUSE_BUTTON_LEFT and not _moved and not tocco.attivo():
 			_click(ev.position)
 		accept_event()
-	elif ev is InputEventMouseMotion and ev.button_mask != 0 and _touches.is_empty():
+	elif ev is InputEventMouseMotion and ev.button_mask != 0 and not tocco.attivo():
 		if ev.position.distance_to(_press) > 6:
 			_moved = true
 		if ev.button_mask & MOUSE_BUTTON_MASK_RIGHT:
